@@ -21,7 +21,7 @@ jobs:
         with:
           node-version: 20
       - name: Install miniprogram-ci
-        run: npm install --global miniprogram-ci
+        run: npm install --no-save miniprogram-ci
       - name: Prepare private key
         env:
           UPLOAD_KEY: ${{ secrets.WECHAT_MINI_APP_UPLOAD_KEY }}

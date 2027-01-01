@@ -1,93 +1,54 @@
-// 小羊啃草：原生微信小游戏入口（无需外部素材）
+// Sheep Eat Grass 3D — native WebGL renderer for WeChat Mini Game
 const canvas = wx.createCanvas();
-const ctx = canvas.getContext('2d');
+const gl = canvas.getContext('webgl', { antialias: true, alpha: false });
+if (!gl) throw new Error('WebGL is required for this 3D game.');
 const sys = wx.getSystemInfoSync();
-let W = sys.windowWidth, H = sys.windowHeight, dpr = sys.pixelRatio || 1;
-canvas.width = W * dpr; canvas.height = H * dpr;
-ctx.scale(dpr, dpr);
+const W = sys.windowWidth, H = sys.windowHeight, DPR = Math.min(sys.pixelRatio || 1, 2);
+canvas.width = Math.floor(W * DPR); canvas.height = Math.floor(H * DPR); gl.viewport(0,0,canvas.width,canvas.height);
 
-const state = { score: 0, time: 60, started: false, ended: false, sheep: {x: W*0.5, y:H*0.56, tx:W*0.5, ty:H*0.56, dir:1, chew:0}, grass: [], particles: [], last: Date.now(), tick:0 };
-const rand=(a,b)=>a+Math.random()*(b-a);
-function makeGrass(){
-  state.grass=[];
-  for(let i=0;i<34;i++) state.grass.push({x:rand(W*.12,W*.88),y:rand(H*.34,H*.78),r:rand(8,15),alive:true,phase:rand(0,6.28)});
+const VSH = 'attribute vec3 aPos; attribute vec3 aNormal; uniform mat4 uMVP; uniform mat4 uModel; varying vec3 vN; varying vec3 vP; void main(){ vec4 wp=uModel*vec4(aPos,1.0); vP=wp.xyz; vN=normalize(mat3(uModel)*aNormal); gl_Position=uMVP*vec4(aPos,1.0); }';
+const FSH = 'precision mediump float; uniform vec4 uColor; varying vec3 vN; varying vec3 vP; void main(){ vec3 L=normalize(vec3(-0.45,0.85,0.55)); float d=max(dot(normalize(vN),L),0.0); float shade=0.62+0.38*d; float fog=smoothstep(10.0,22.0,length(vP)); vec3 c=uColor.rgb*shade; c=mix(c,vec3(0.68,0.84,0.78),fog*0.22); gl_FragColor=vec4(c,uColor.a); }';
+function shader(type,src){const s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw new Error(gl.getShaderInfoLog(s));return s;}
+const prog=gl.createProgram();gl.attachShader(prog,shader(gl.VERTEX_SHADER,VSH));gl.attachShader(prog,shader(gl.FRAGMENT_SHADER,FSH));gl.linkProgram(prog);if(!gl.getProgramParameter(prog,gl.LINK_STATUS))throw new Error(gl.getProgramInfoLog(prog));gl.useProgram(prog);
+const loc={pos:gl.getAttribLocation(prog,'aPos'),normal:gl.getAttribLocation(prog,'aNormal'),mvp:gl.getUniformLocation(prog,'uMVP'),model:gl.getUniformLocation(prog,'uModel'),color:gl.getUniformLocation(prog,'uColor')};
+function mesh(data){const b=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(data),gl.STATIC_DRAW);return {b,count:data.length/6};}
+function makeSphere(rings=12,segs=16){const d=[];for(let y=0;y<rings;y++){const v0=y/rings*Math.PI,v1=(y+1)/rings*Math.PI;for(let x=0;x<segs;x++){const u0=x/segs*Math.PI*2,u1=(x+1)/segs*Math.PI*2;const p=(v,u)=>[Math.sin(v)*Math.cos(u),Math.cos(v),Math.sin(v)*Math.sin(u)];const a=p(v0,u0),b=p(v1,u0),c=p(v1,u1),e=p(v0,u1);for(const q of [a,b,c,a,c,e])d.push(...q,...q);}}return mesh(d);}
+function makeCube(){const d=[],faces=[[[0,0,1],[[-.5,-.5,.5],[.5,-.5,.5],[.5,.5,.5],[-.5,-.5,.5],[.5,.5,.5],[-.5,.5,.5]]],[[0,0,-1],[[.5,-.5,-.5],[-.5,-.5,-.5],[-.5,.5,-.5],[.5,-.5,-.5],[-.5,.5,-.5],[.5,.5,-.5]]],[[1,0,0],[[.5,-.5,.5],[.5,-.5,-.5],[.5,.5,-.5],[.5,-.5,.5],[.5,.5,-.5],[.5,.5,.5]]],[[-1,0,0],[[-.5,-.5,-.5],[-.5,-.5,.5],[-.5,.5,.5],[-.5,-.5,-.5],[-.5,.5,.5],[-.5,.5,-.5]]],[[0,1,0],[[-.5,.5,.5],[.5,.5,.5],[.5,.5,-.5],[-.5,.5,.5],[.5,.5,-.5],[-.5,.5,-.5]]],[[0,-1,0],[[-.5,-.5,-.5],[.5,-.5,-.5],[.5,-.5,.5],[-.5,-.5,-.5],[.5,-.5,.5],[-.5,-.5,.5]]]];for(const f of faces)for(const p of f[1])d.push(...p,...f[0]);return mesh(d);}
+const SPHERE=makeSphere(), CUBE=makeCube();
+function ident(){return [1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1];}
+function mul(a,b){const o=new Array(16);for(let c=0;c<4;c++)for(let r=0;r<4;r++)o[c*4+r]=a[r]*b[c*4]+a[4+r]*b[c*4+1]+a[8+r]*b[c*4+2]+a[12+r]*b[c*4+3];return o;}
+function translate(x,y,z){const m=ident();m[12]=x;m[13]=y;m[14]=z;return m;}
+function scale(x,y,z){const m=ident();m[0]=x;m[5]=y;m[10]=z;return m;}
+function rotY(a){const m=ident(),c=Math.cos(a),s=Math.sin(a);m[0]=c;m[2]=-s;m[8]=s;m[10]=c;return m;}
+function perspective(fovy,aspect,near,far){const f=1/Math.tan(fovy/2),nf=1/(near-far);return [f/aspect,0,0,0,0,f,0,0,0,0,(far+near)*nf,-1,0,0,2*far*near*nf,0];}
+function lookAt(e,c,u){let zx=e[0]-c[0],zy=e[1]-c[1],zz=e[2]-c[2],n=Math.hypot(zx,zy,zz);zx/=n;zy/=n;zz/=n;let xx=u[1]*zz-u[2]*zy,xy=u[2]*zx-u[0]*zz,xz=u[0]*zy-u[1]*zx;n=Math.hypot(xx,xy,xz);xx/=n;xy/=n;xz/=n;const yx=zy*xz-zz*xy,yy=zz*xx-zx*xz,yz=zx*xy-zy*xx;return [xx,yx,zx,0,xy,yy,zy,0,xz,yz,zz,0,-(xx*e[0]+xy*e[1]+xz*e[2]),-(yx*e[0]+yy*e[1]+yz*e[2]),-(zx*e[0]+zy*e[1]+zz*e[2]),1];}
+const VP=mul(perspective(Math.PI/4,W/H,.1,60),lookAt([0,10,12],[0,0,0],[0,1,0]));
+function draw(m,x,y,z,sx,sy,sz,color,ry=0){const model=mul(translate(x,y,z),mul(rotY(ry),scale(sx,sy,sz)));gl.uniformMatrix4fv(loc.model,false,new Float32Array(model));gl.uniformMatrix4fv(loc.mvp,false,new Float32Array(mul(VP,model)));gl.uniform4fv(loc.color,color);gl.bindBuffer(gl.ARRAY_BUFFER,m.b);gl.enableVertexAttribArray(loc.pos);gl.enableVertexAttribArray(loc.normal);gl.vertexAttribPointer(loc.pos,3,gl.FLOAT,false,24,0);gl.vertexAttribPointer(loc.normal,3,gl.FLOAT,false,24,12);gl.drawArrays(gl.TRIANGLES,0,m.count);}
+const C={grass:[.39,.68,.28,1],grass2:[.48,.76,.32,1],soil:[.48,.31,.19,1],wood:[.40,.23,.13,1],cream:[.98,.94,.83,1],pink:[.86,.55,.49,1],dark:[.20,.16,.13,1],sky:[.57,.79,.86,1],gold:[.96,.68,.27,1],blue:[.30,.59,.84,1],coral:[.91,.39,.31,1],lilac:[.64,.49,.79,1]};
+const colors=[C.gold,C.blue,C.coral,C.lilac];
+const board={n:7,tiles:[],fences:[]};
+for(let z=0;z<7;z++)for(let x=0;x<7;x++)board.tiles.push({x:x-3,z:z-3,alive:Math.random()>.13,color:(x+z)%4});
+const sheep=[{x:-2.3,z:4.15,tx:-2.3,tz:4.15,c:0,count:5,dir:0},{x:0,z:4.15,tx:0,tz:4.15,c:1,count:5,dir:0},{x:2.3,z:4.15,tx:2.3,tz:4.15,c:2,count:5,dir:0}];
+let selected=0,score=0,started=false,ended=false,tick=0,last=Date.now(),cam=0;
+function sheepModel(s,t){const bob=Math.sin(t*5+s.x)*.045, x=s.x,y=.38+bob,z=s.z, coat=colors[s.c];draw(SPHERE,x,y,z,.82,.62,.65,C.cream);for(let i=0;i<7;i++){const a=i*Math.PI*2/7;draw(SPHERE,x+Math.cos(a)*.47,y+.12,z+Math.sin(a)*.38,.35,.34,.35,C.cream);}draw(SPHERE,x+.56,y+.03,z-.02,.43,.42,.40,C.pink);draw(SPHERE,x+.72,y+.10,z-.20,.10,.10,.10,C.dark);draw(SPHERE,x+.72,y+.10,z+.15,.10,.10,.10,C.dark);draw(SPHERE,x+.53,y+.42,z-.40,.13,.34,.16,C.pink,-.35);draw(SPHERE,x+.53,y+.42,z+.35,.13,.34,.16,C.pink,.35);for(const lx of [-.42,.38])for(const lz of [-.35,.35])draw(CUBE,x+lx,y-.40,z+lz,.14,.42,.15,C.wood);draw(SPHERE,x-.12,y+.65,z,.24,.22,.24,coat);}
+function render(){
+  gl.enable(gl.DEPTH_TEST);gl.clearColor(.60,.82,.88,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+  // distant rolling hills
+  draw(SPHERE,-5,1.2,-6,5,2,2,C.grass);draw(SPHERE,4,1,-7,5,1.7,2,C.grass2);
+  // floating farm island and earth edge
+  draw(CUBE,0,-.28,0,9,.55,9,C.soil);draw(CUBE,0,.02,0,8.85,.18,8.85,C.grass);
+  // checker-like target lawn cells with raised edges
+  for(const tile of board.tiles){if(!tile.alive)continue;const col=colors[tile.color];draw(CUBE,tile.x,.17,tile.z,.94,.20,.94,col);for(let k=0;k<3;k++){const a=(tile.x*7+tile.z*3+k)*.7;draw(SPHERE,tile.x+Math.cos(a)*.22,.34,tile.z+Math.sin(a)*.22,.08,.23,.08,C.grass2,a);}}
+  // timber fence around board
+  for(let i=-4;i<=4;i++){for(const z of [-4.25,4.25]){draw(CUBE,i,.48,z,.12,.9,.12,C.wood);if(i<4)draw(CUBE,i+.5,.63,z,.95,.12,.12,C.gold);}for(const x of [-4.25,4.25]){draw(CUBE,x,.48,i,.12,.9,.12,C.wood);if(i<4)draw(CUBE,x,.63,i+.5,.12,.12,.95,C.gold);}}
+  // sheep pens and animals
+  for(let i=0;i<sheep.length;i++){const s=sheep[i];draw(CUBE,s.x,.18,s.z,1.75,.22,1.45,i===selected?C.gold:C.wood);sheepModel(s,tick);}
+  // small trees at corners
+  for(const [x,z] of [[-5,-3],[5,-3],[-5,3],[5,3]]){draw(CUBE,x,.55,z,.22,1.1,.22,C.wood);draw(SPHERE,x,1.55,z, .8,.95,.8,C.grass2);}
 }
-makeGrass();
-function roundedRect(x,y,w,h,r,color){ctx.fillStyle=color;ctx.beginPath();ctx.roundRect(x,y,w,h,r);ctx.fill();}
-function drawBackground(){
-  const sky=ctx.createLinearGradient(0,0,0,H); sky.addColorStop(0,'#9bdcf5'); sky.addColorStop(.48,'#d8f4d4'); sky.addColorStop(1,'#8bc96e'); ctx.fillStyle=sky;ctx.fillRect(0,0,W,H);
-  ctx.fillStyle='#83bd72';ctx.beginPath();ctx.moveTo(0,H*.35);ctx.quadraticCurveTo(W*.18,H*.19,W*.38,H*.34);ctx.quadraticCurveTo(W*.68,H*.17,W,H*.33);ctx.lineTo(W,H);ctx.lineTo(0,H);ctx.fill();
-  ctx.fillStyle='#6eae62';ctx.beginPath();ctx.moveTo(0,H*.52);ctx.quadraticCurveTo(W*.3,H*.37,W*.56,H*.52);ctx.quadraticCurveTo(W*.8,H*.39,W,H*.5);ctx.lineTo(W,H);ctx.lineTo(0,H);ctx.fill();
-  // 等距田地边缘
-  ctx.fillStyle='#5d9e51';ctx.beginPath();ctx.moveTo(W*.5,H*.29);ctx.lineTo(W*.96,H*.48);ctx.lineTo(W*.5,H*.91);ctx.lineTo(W*.04,H*.48);ctx.closePath();ctx.fill();
-  ctx.fillStyle='#8fc96c';ctx.beginPath();ctx.moveTo(W*.5,H*.32);ctx.lineTo(W*.92,H*.49);ctx.lineTo(W*.5,H*.87);ctx.lineTo(W*.08,H*.49);ctx.closePath();ctx.fill();
-  for(let i=0;i<14;i++){let x=(i*83+31)%W,y=H*.42+(i%5)*H*.085;ctx.fillStyle='rgba(255,255,255,.10)';ctx.beginPath();ctx.ellipse(x,y,rand(10,25),4,0,0,Math.PI*2);ctx.fill();}
-}
-function drawGrass(g){
-  if(!g.alive)return;
-  ctx.save();ctx.translate(g.x,g.y);ctx.fillStyle='rgba(54,104,43,.18)';ctx.beginPath();ctx.ellipse(0,5,g.r*1.2,4,0,0,Math.PI*2);ctx.fill();
-  for(let i=0;i<5;i++){let a=-1.2+i*.48;ctx.strokeStyle=i%2?'#4f9d42':'#67b84e';ctx.lineWidth=3;ctx.lineCap='round';ctx.beginPath();ctx.moveTo(0,3);ctx.quadraticCurveTo(Math.cos(a)*g.r*.5,-g.r*.6,Math.cos(a)*g.r,Math.sin(a)*g.r);ctx.stroke();}
-  ctx.fillStyle='#b6df65';ctx.beginPath();ctx.arc(-3,-3,2.2,0,Math.PI*2);ctx.fill();ctx.restore();
-}
-function drawSheep(){
-  const s=state.sheep, bob=Math.sin(state.tick*.012)*2, chew=Math.sin(s.chew)*1.5;
-  ctx.save();ctx.translate(s.x,s.y+bob);ctx.scale(s.dir,1);
-  ctx.fillStyle='rgba(45,76,35,.22)';ctx.beginPath();ctx.ellipse(0,17,27,8,0,0,Math.PI*2);ctx.fill();
-  // legs
-  ctx.strokeStyle='#765b49';ctx.lineWidth=5;ctx.lineCap='round';for(let x of [-13,12]){ctx.beginPath();ctx.moveTo(x,7);ctx.lineTo(x+(Math.sin(state.tick*.02)*2),18);ctx.stroke();}
-  // fluffy body
-  ctx.fillStyle='#fffaf0';for(let i=0;i<9;i++){let a=i*Math.PI*2/9;ctx.beginPath();ctx.arc(Math.cos(a)*13,Math.sin(a)*8-2,10,0,Math.PI*2);ctx.fill();}ctx.beginPath();ctx.ellipse(0,0,19,14,0,0,Math.PI*2);ctx.fill();
-  // head and ears
-  ctx.fillStyle='#f0c5a8';ctx.beginPath();ctx.ellipse(20,1+chew,10,9,0,0,Math.PI*2);ctx.fill();
-  ctx.beginPath();ctx.ellipse(18,-9,4,8,-.6,0,Math.PI*2);ctx.ellipse(28,-8,4,8,.6,0,Math.PI*2);ctx.fill();
-  ctx.fillStyle='#342d2a';ctx.beginPath();ctx.arc(23,-1+chew,1.5,0,Math.PI*2);ctx.fill();
-  ctx.fillStyle='#e99d88';ctx.beginPath();ctx.arc(28,5+chew,2,0,Math.PI*2);ctx.fill();
-  // wool curls
-  ctx.fillStyle='#fff';for(let i=0;i<6;i++){ctx.beginPath();ctx.arc(-12+(i%3)*9,-8+Math.floor(i/3)*8,5,0,Math.PI*2);ctx.fill();}
-  ctx.restore();
-}
-function drawHud(){
-  roundedRect(14,16,W-28,54,18,'rgba(255,255,255,.88)');
-  ctx.fillStyle='#527a3e';ctx.font='bold 18px sans-serif';ctx.textAlign='left';ctx.fillText('🐑 小羊啃草',28,39);
-  ctx.font='bold 15px sans-serif';ctx.fillText('🌿 '+state.score,28,59);
-  ctx.textAlign='right';ctx.fillStyle='#b46c36';ctx.fillText('⏱ '+Math.max(0,Math.ceil(state.time))+'s',W-28,49);
-}
-function drawStart(){
-  ctx.fillStyle='rgba(28,61,37,.38)';ctx.fillRect(0,0,W,H);
-  roundedRect(W*.12,H*.34,W*.76,H*.29,24,'#fff9e9');
-  ctx.textAlign='center';ctx.fillStyle='#547b42';ctx.font='bold 27px sans-serif';ctx.fillText('小羊啃草',W/2,H*.42);
-  ctx.font='16px sans-serif';ctx.fillStyle='#7d765d';ctx.fillText('点击草丛，让小羊跑过去吃草！',W/2,H*.48);
-  roundedRect(W*.32,H*.52,W*.36,48,24,'#f3a94e');ctx.fillStyle='#fff';ctx.font='bold 18px sans-serif';ctx.fillText('开始游戏',W/2,H*.52+30);
-}
-function drawEnd(){
-  ctx.fillStyle='rgba(28,61,37,.42)';ctx.fillRect(0,0,W,H);
-  roundedRect(W*.14,H*.34,W*.72,H*.27,22,'#fff9e9');
-  ctx.textAlign='center';ctx.fillStyle='#547b42';ctx.font='bold 25px sans-serif';ctx.fillText('吃饱啦！',W/2,H*.42);
-  ctx.font='18px sans-serif';ctx.fillStyle='#7d765d';ctx.fillText('本次吃掉 '+state.score+' 丛青草',W/2,H*.49);
-  roundedRect(W*.32,H*.52,W*.36,46,23,'#f3a94e');ctx.fillStyle='#fff';ctx.font='bold 17px sans-serif';ctx.fillText('再玩一次',W/2,H*.52+29);
-}
-function update(dt){
-  if(!state.started||state.ended)return;
-  state.time-=dt;if(state.time<=0){state.time=0;state.ended=true;return;}
-  const s=state.sheep,dx=s.tx-s.x,dy=s.ty-s.y,dist=Math.hypot(dx,dy);
-  if(dist>2){const step=Math.min(dist,dt*145);s.x+=dx/dist*step;s.y+=dy/dist*step;s.dir=dx>=0?1:-1;s.chew=0;}
-  else{s.chew+=dt*13;}
-  for(const g of state.grass){if(g.alive&&Math.hypot(g.x-s.x,g.y-s.y)<27){g.alive=false;state.score++;for(let i=0;i<5;i++)state.particles.push({x:g.x,y:g.y,vx:rand(-35,35),vy:rand(-65,-15),life:.7});}}
-  state.particles=state.particles.filter(p=>p.life>0);for(const p of state.particles){p.x+=p.vx*dt;p.y+=p.vy*dt;p.life-=dt;}
-  if(state.grass.every(g=>!g.alive))makeGrass();
-}
-function frame(){
-  const now=Date.now(),dt=Math.min(.04,(now-state.last)/1000);state.last=now;state.tick+=dt*1000;update(dt);
-  drawBackground();state.grass.sort((a,b)=>a.y-b.y).forEach(drawGrass);drawSheep();
-  for(const p of state.particles){ctx.globalAlpha=Math.max(0,p.life);ctx.fillStyle='#d8f27a';ctx.beginPath();ctx.arc(p.x,p.y,3,0,Math.PI*2);ctx.fill();}ctx.globalAlpha=1;
-  drawHud();if(!state.started)drawStart();if(state.ended)drawEnd();
-  requestAnimationFrame(frame);
-}
-function start(){state.score=0;state.time=60;state.started=true;state.ended=false;state.sheep.x=W*.5;state.sheep.y=H*.56;state.sheep.tx=W*.5;state.sheep.ty=H*.56;makeGrass();}
-function touch(x,y){
-  if(!state.started||state.ended){if(y>H*.48&&y<H*.72)start();return;}
-  state.sheep.tx=Math.max(W*.08,Math.min(W*.92,x));state.sheep.ty=Math.max(H*.32,Math.min(H*.86,y));
-}
-wx.onTouchStart(e=>{const t=e.touches[0];touch(t.clientX,t.clientY);});
-wx.onTouchMove(e=>{if(state.started&&!state.ended){const t=e.touches[0];touch(t.clientX,t.clientY);}});
+function update(dt){tick+=dt;for(const s of sheep){const dx=s.tx-s.x,dz=s.tz-s.z,d=Math.hypot(dx,dz);if(d>.05){const step=Math.min(d,dt*2.6);s.x+=dx/d*step;s.z+=dz/d*step;s.dir=Math.atan2(dx,dz);}else if(s.count>0&&started&&!ended){let best=null,bd=999;for(const t of board.tiles)if(t.alive&&t.color===s.c){const dd=Math.hypot(t.x-s.x,t.z-s.z);if(dd<bd){bd=dd;best=t;}}if(best&&bd<1.8){best.alive=false;s.count--;score++;}else if(best){s.tx=best.x;s.tz=best.z;}else{s.count=0;}}}}
+function frame(){const now=Date.now(),dt=Math.min(.04,(now-last)/1000);last=now;update(dt);render();requestAnimationFrame(frame);}
+function restart(){score=0;for(const t of board.tiles){t.alive=true;}sheep.forEach((s,i)=>{s.x=[-2.3,0,2.3][i];s.z=s.tx===4.15?4.15:4.15;s.tx=s.x;s.tz=4.15;s.count=5;});started=true;ended=false;}
+function touch(x,y){const nx=x/W,ny=y/H;if(!started){restart();return;}if(ny>.68){selected=Math.max(0,Math.min(2,Math.floor(nx*3)));const s=sheep[selected];if(s.count>0){const candidates=board.tiles.filter(t=>t.alive&&t.color===s.c);if(candidates.length){candidates.sort((a,b)=>Math.hypot(a.x-s.x,a.z-s.z)-Math.hypot(b.x-s.x,b.z-s.z));s.tx=candidates[0].x;s.tz=candidates[0].z;}}return;}const gx=(nx-.5)*8,gz=(ny-.48)*11;if(Math.abs(gx)<3.8&&Math.abs(gz)<3.8){const s=sheep[selected];s.tx=Math.max(-3,Math.min(3,Math.round(gx)));s.tz=Math.max(-3,Math.min(3,Math.round(gz)));}}
+wx.onTouchStart(e=>{const p=e.touches[0];touch(p.clientX,p.clientY);});
 if(typeof requestAnimationFrame==='function')requestAnimationFrame(frame);else setInterval(frame,16);

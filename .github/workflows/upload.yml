@@ -1,0 +1,59 @@
+name: Upload WeChat Mini Game
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'game.js'
+      - 'game.json'
+      - 'project.config.json'
+      - '.github/workflows/upload.yml'
+
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Install miniprogram-ci
+        run: npm install --global miniprogram-ci
+      - name: Prepare private key
+        env:
+          UPLOAD_KEY: ${{ secrets.WECHAT_MINI_APP_UPLOAD_KEY }}
+        run: |
+          if [ -z "$UPLOAD_KEY" ]; then
+            echo "Missing WECHAT_MINI_APP_UPLOAD_KEY secret"
+            exit 1
+          fi
+          printf '%s' "$UPLOAD_KEY" > "${RUNNER_TEMP}/wechat-upload-key.pem"
+          chmod 600 "${RUNNER_TEMP}/wechat-upload-key.pem"
+      - name: Upload experience build
+        env:
+          PRIVATE_KEY_PATH: ${{ runner.temp }}/wechat-upload-key.pem
+        run: |
+          node <<'NODE'
+          const ci = require('miniprogram-ci');
+          (async () => {
+            const project = new ci.Project({
+              appid: 'wx54d94be3c04cb444',
+              type: 'miniGame',
+              projectPath: process.cwd(),
+              privateKeyPath: process.env.PRIVATE_KEY_PATH,
+              ignores: ['.github/**/*', 'README.md']
+            });
+            const result = await ci.upload({
+              project,
+              version: '0.1.0.2',
+              desc: '小羊啃草首个体验版',
+              setting: { es6: true, minify: true },
+              robot: 1,
+              onProgressUpdate: console.log
+            });
+            console.log('Upload result:', JSON.stringify(result));
+          })().catch(err => { console.error(err); process.exit(1); });
+          NODE

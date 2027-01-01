@@ -47,8 +47,8 @@ jobs:
             });
             const result = await ci.upload({
               project,
-              version: '0.1.2.2',
-              desc: '小羊啃草3D玩法修复测试版',
+              version: '0.1.3.2',
+              desc: '小羊啃草3D启动诊断版',
               setting: { es6: true, minify: true },
               robot: 1,
               onProgressUpdate: console.log

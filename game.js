@@ -1,3 +1,19 @@
+// Startup diagnostics: surface synchronous and frame-time failures instead of silently showing a black screen.
+function __showFatalError(err) {
+  const message = (err && (err.stack || err.message)) ? String(err.stack || err.message) : String(err || 'Unknown error');
+  try { console.error('[Sheep Eat Grass] fatal:', message); } catch (_) {}
+  try {
+    if (typeof wx !== 'undefined' && wx.showModal) {
+      wx.showModal({
+        title: '小羊啃草启动失败',
+        content: message.slice(0, 900),
+        showCancel: false
+      });
+    }
+  } catch (_) {}
+}
+try {
+  if (typeof wx !== 'undefined' && wx.onError) wx.onError(__showFatalError);
 // Sheep Eat Grass 3D — playable, deterministic WebGL mini-game.
 const canvas = wx.createCanvas();
 const gl = canvas.getContext('webgl', { antialias: true, alpha: false });
@@ -49,8 +65,12 @@ function render(){gl.enable(gl.DEPTH_TEST);gl.clearColor(.58,.81,.9,1);gl.clear(
 }
 function nearestTile(s){let best=null,dist=1e9;for(const t of board.tiles)if(t.alive&&t.color===s.color){const d=Math.hypot(t.x-s.x,t.z-s.z);if(d<dist){best=t;dist=d;}}return best;}
 function update(dt){tick+=dt;if(won||lost)return;const s=sheep[selected];if(!s||!s.active)return;const dx=s.tx-s.x,dz=s.tz-s.z,d=Math.hypot(dx,dz);if(d>.06){const step=Math.min(d,dt*2.7);s.x+=dx/d*step;s.z+=dz/d*step;return;}const target=nearestTile(s);if(!target){s.active=false;if(sheep.every(q=>!q.active))won=board.tiles.every(t=>!t.alive);return;}if(Math.hypot(target.x-s.x,target.z-s.z)>.38){s.tx=target.x;s.tz=target.z;return;}eatClock+=dt;if(eatClock>=.42){eatClock=0;target.alive=false;s.left=Math.max(0,s.left-1);score++;if(s.left===0){s.active=false;const next=sheep.findIndex(q=>q.active);if(next>=0)selected=next;}if(board.tiles.every(t=>!t.alive))won=true;}}
-function frame(){const now=Date.now(),dt=Math.min(.05,Math.max(0,(now-last)/1000));last=now;update(dt);render();if(typeof requestAnimationFrame==='function')requestAnimationFrame(frame);else setTimeout(frame,16);}
+function frame(){try{const now=Date.now(),dt=Math.min(.05,Math.max(0,(now-last)/1000));last=now;update(dt);render();if(typeof requestAnimationFrame==='function')requestAnimationFrame(frame);else setTimeout(frame,16);}catch(err){__showFatalError(err);}}
 function screenToGround(px,py){const nx=(px/W)*2-1,ny=1-(py/H)*2,sx=nx*viewW/2,sy=ny*viewH/2,elev=Math.atan2(13,16);return {x:sx,z:-sy/Math.sin(elev)};}
 function touch(x,y){if(won||lost){makeLevel();return;}const nx=x/W,ny=y/H;if(ny>.77){const i=Math.max(0,Math.min(2,Math.floor(nx*3)));if(sheep[i].active){selected=i;eatClock=0;}return;}const p=screenToGround(x,y);if(p.x>=-3.5&&p.x<=3.5&&p.z>=-3.5&&p.z<=3.5){const s=sheep[selected];if(s&&s.active){const t=nearestTile(s);if(t){s.tx=t.x;s.tz=t.z;}}}}
 wx.onTouchStart(e=>{if(!e.touches||!e.touches.length)return;const p=e.touches[0];touch(p.clientX,p.clientY);});
 if(typeof requestAnimationFrame==='function')requestAnimationFrame(frame);else setTimeout(frame,16);
+
+} catch (err) {
+  __showFatalError(err);
+}

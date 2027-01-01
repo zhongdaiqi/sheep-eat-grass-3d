@@ -8,7 +8,6 @@ on:
       - 'game.js'
       - 'game.json'
       - 'project.config.json'
-      - '.github/workflows/upload.yml'
 
 jobs:
   upload:
@@ -48,8 +47,8 @@ jobs:
             });
             const result = await ci.upload({
               project,
-              version: '0.1.1.2',
-              desc: '小羊啃草3D立体场景版',
+              version: '0.1.2.2',
+              desc: '小羊啃草3D玩法修复测试版',
               setting: { es6: true, minify: true },
               robot: 1,
               onProgressUpdate: console.log

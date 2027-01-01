@@ -1,0 +1,19 @@
+{
+  "description": "小羊啃草 - 轻松治愈的微信小游戏",
+  "appid": "wx54d94be3c04cb444",
+  "projectname": "sheep-eat-grass-3d",
+  "compileType": "game",
+  "libVersion": "3.6.5",
+  "setting": {
+    "urlCheck": false,
+    "es6": true,
+    "enhance": true,
+    "postcss": true,
+    "minified": true,
+    "minifyJS": true,
+    "minifyWXML": true,
+    "minifyWXSS": true,
+    "compileHotReLoad": true
+  },
+  "condition": {}
+}

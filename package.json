@@ -1,0 +1,9 @@
+{
+  "private": true,
+  "scripts": {
+    "test:web": "node web/test-web.cjs"
+  },
+  "devDependencies": {
+    "playwright": "1.57.0"
+  }
+}

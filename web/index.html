@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>小羊啃草 · 3D 网页试玩</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#9bcbd2;font-family:system-ui,-apple-system,"PingFang SC",sans-serif}#game{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}#hud{position:fixed;z-index:2;top:env(safe-area-inset-top,12px);left:12px;right:12px;display:flex;justify-content:space-between;align-items:flex-start;pointer-events:none}.panel{background:#fff7e8eF;border:2px solid #9a6840;border-radius:16px;padding:9px 13px;color:#553a27;box-shadow:0 3px 0 #80533055;font-weight:700}.small{font-size:12px;font-weight:600;opacity:.8;margin-top:3px}#bottom{position:fixed;z-index:2;bottom:calc(env(safe-area-inset-bottom,0px) + 12px);left:12px;right:12px;display:flex;gap:8px;justify-content:center;pointer-events:none}#bottom .panel{pointer-events:auto;text-align:center;min-width:0;flex:1;max-width:130px;cursor:pointer;user-select:none}#error{display:none;position:fixed;z-index:5;inset:12%;background:#fff;border:2px solid #b44;border-radius:16px;padding:18px;color:#522;white-space:pre-wrap;overflow:auto}#hint{position:fixed;z-index:2;top:78px;left:50%;transform:translateX(-50%);white-space:nowrap;background:#fff8;border-radius:20px;padding:7px 13px;font-size:12px;color:#55412d;pointer-events:none}
+</style></head><body>
+<canvas id="game"></canvas>
+<div id="hud"><div class="panel">🐑 小羊啃草<div class="small">3D 网页试玩 · WebGL</div></div><div class="panel" id="score">已啃：0 / 49</div></div>
+<div id="hint">点击下方小羊切换 · 点击草地让小羊前往</div>
+<div id="bottom"><div class="panel" data-sheep="0">🟡 黄羊<div class="small" id="n0">等待中</div></div><div class="panel" data-sheep="1">🔵 蓝羊<div class="small" id="n1">等待中</div></div><div class="panel" data-sheep="2">🔴 红羊<div class="small" id="n2">等待中</div></div></div>
+<pre id="error"></pre>
+<script>
+(()=>{const canvas=document.getElementById('game'),err=document.getElementById('error');let touchHandler=null;
+window.wx={
+ createCanvas:()=>canvas,
+ getSystemInfoSync:()=>({windowWidth:innerWidth,windowHeight:innerHeight,pixelRatio:Math.min(devicePixelRatio||1,2)}),
+ onTouchStart:fn=>{touchHandler=fn;canvas.addEventListener('pointerdown',e=>{if(e.target.closest&&e.target.closest('#bottom'))return;fn({touches:[{clientX:e.clientX,clientY:e.clientY}]})})},
+ onError:fn=>{window.addEventListener('error',e=>fn(e.error||e.message));window.addEventListener('unhandledrejection',e=>fn(e.reason))},
+ showModal:o=>{err.style.display='block';err.textContent=o.title+'\n\n'+o.content}
+};
+document.querySelectorAll('[data-sheep]').forEach(el=>el.addEventListener('click',()=>{const i=+el.dataset.sheep;const x=(i+.5)*innerWidth/3;touchHandler&&touchHandler({touches:[{clientX:x,clientY:innerHeight*.91}]})}));
+window.addEventListener('resize',()=>location.reload());
+})();
+</script>
+<script src="../game.js"></script>
+<script>
+setInterval(()=>{const s=document.getElementById('score');if(s)s.textContent='小羊啃草 · 正在运行';},1200);
+</script>
+</body></html>
